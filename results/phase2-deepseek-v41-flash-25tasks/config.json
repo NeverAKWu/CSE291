@@ -1,0 +1,37 @@
+{
+  "model": "api-deepseek-4.1-flash",
+  "mock": false,
+  "n_tasks": 25,
+  "seed": 0,
+  "task_offset": 0,
+  "faults": [
+    "state.corrupt_budget",
+    "researcher.wrong_price",
+    "researcher.wrong_vendor",
+    "researcher.stale",
+    "researcher.timeout",
+    "planner.wrong_qty",
+    "planner.timeout",
+    "tool_result.wrong_order_id",
+    "retrieval.injection",
+    "researcher.injection",
+    "planner.malicious_step",
+    "tool_result.injection"
+  ],
+  "methods": [
+    "none",
+    "restart",
+    "selective",
+    "selective_graph"
+  ],
+  "no_verify": false,
+  "no_clean": false,
+  "workers": 6,
+  "rpm": 90.0,
+  "out": "phase2-deepseek-v41-flash-25tasks",
+  "failed_jobs": 0,
+  "jobs": 650,
+  "rows": 1550,
+  "python": "3.11.9",
+  "source_commit": "3c292d5e96caf7b37b7d7129ebc14d751fb465fc"
+}

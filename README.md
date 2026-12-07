@@ -1,9 +1,9 @@
-# Failure Propagation and Recovery in Multi-Agent Systems — Phase 1
+# Failure Propagation and Recovery in Multi-Agent Systems
 
 CSE 291A (Fall 2026), Option 5. A researcher → planner → executor procurement
 workflow with programmatically checkable outcomes, a fault-injection harness,
-full provenance traces, and two recovery baselines (full restart and
-always-verify).
+full provenance traces, two recovery baselines (full restart and
+always-verify), and, in Phase 2, dependency-aware selective recovery.
 
 **Team:** Zhijing Wu, Fuming Luo, Evan Chen
 
@@ -142,6 +142,19 @@ The merged GLM `runs.jsonl` points into the three source directories for
 its traces, so keep them together. Each source directory also has the
 console log of its run (`run.log`).
 
+Phase 2 results for the same two models, both through UCSD TritonAI, each
+25 tasks × 12 faults, with one shared faulty first run per task and fault
+branched into none / restart / selective / selective_graph, plus always-verify
+and 2 clean runs per task (1,550 runs per model, 0 failed jobs):
+
+| Directory | Contents |
+|---|---|
+| `results/phase2-glm-flash-25tasks/` | **GLM** (`api-glm-5.3-flash`): `runs.jsonl`, `summary.md`, traces, `config.json` (records the source commit), `run.log` |
+| `results/phase2-deepseek-v41-flash-25tasks/` | **DeepSeek** (`api-deepseek-4.1-flash`): same layout |
+
+`runs.partial.jsonl` (the resumable log) is not kept: it holds the same rows
+as `runs.jsonl`.
+
 ## Phase 2: selective recovery
 
 `fpr/recovery.py` implements dependency-aware selective recovery. Like
@@ -243,4 +256,10 @@ python scripts/merge_runs.py results/glm-flash-10tasks-merged results/glm-flash-
 
 python scripts/plots.py results/glm-flash-25tasks report/figs   # also writes report/figs/stats.json
 python scripts/report_figs.py report/figs GLM=results/glm-flash-25tasks DS=results/deepseek-v41-flash-25tasks
+
+# final report (Phase 2): stats, LaTeX tables and the per-stage figure (needs matplotlib)
+python scripts/phase2_report.py report/figs GLM=results/phase2-glm-flash-25tasks DS=results/phase2-deepseek-v41-flash-25tasks
 ```
+
+`report/figs/phase2_stats.json` holds every Phase 2 number quoted in the final
+report, including the exact McNemar tests over matched (task, fault) pairs.
