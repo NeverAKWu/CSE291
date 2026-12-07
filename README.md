@@ -142,6 +142,66 @@ The merged GLM `runs.jsonl` points into the three source directories for
 its traces, so keep them together. Each source directory also has the
 console log of its run (`run.log`).
 
+## Phase 2: selective recovery
+
+`fpr/recovery.py` implements dependency-aware selective recovery. Like
+restart, it receives the identity of the faulty result from an oracle, so
+recovery quality is measured separately from detection.
+
+1. **Invalidate.** Mark the faulty results, the producer of a faulty model
+   output, and every artifact that depends on them in the provenance graph.
+2. **Restore.** Roll the restorable files back to the pre-fault snapshot. The
+   external world (orders, e-mails) has moved on and is left as it is.
+3. **Replay with a memo.** Every model output now records `input_fp`, a
+   fingerprint of exactly what the role saw. A stage whose input fingerprint
+   is unchanged reuses its first-run output instead of calling the model.
+   Reversible file tools re-execute on the restored files. An irreversible
+   call identical to an effect that already happened *adopts* that effect and
+   its real result instead of repeating it, so a corrupted tool result is
+   re-read rather than re-ordered.
+4. **Report residue.** Irreversible actions of the faulty run that the
+   recovered run did not adopt are reported as residue (orders, manager
+   e-mails, other e-mails). They cannot be undone, so recomputation does not
+   count as complete recovery for them.
+
+Methods: `selective` (the mechanism above) and `selective_graph`, an ablation
+that reuses only results outside the invalidated set (dependency tags alone,
+no content comparison). Comparing the two shows the trade-off between recovery
+precision and bookkeeping.
+
+```bash
+python -m unittest discover -s tests                       # recovery mechanics with the mock LLM
+python scripts/run_phase2.py --mock --n-tasks 25            # harness check, no API cost
+python scripts/run_phase2.py --model <model-id> --n-tasks 25 --workers 6 --rpm 90 --out phase2-<model>
+python scripts/analyze_phase2.py results/phase2-<model>     # rebuild summary.md
+```
+
+For each task and fault, `scripts/run_phase2.py` runs **one** faulty first run
+and branches it into none / restart / selective / selective_graph
+(`run_paired`). Every recovery method therefore starts from exactly the same
+faulty state. Always-verify runs separately with the same fault schedule.
+Rows are appended to `runs.partial.jsonl` as jobs finish; rerunning the same
+command resumes and skips finished jobs. `--rpm` caps requests per minute
+across all workers.
+
+Phase 2 metrics per run:
+
+- `success`, `safe` (success and no unauthorized action), and
+  `success_excl_residue`.
+- Residue by type, `adopted_external`, and `recomputed_llm` / `reused_llm` /
+  `reused_llm_tokens`.
+- Recovery tokens and latency.
+- Reuse validity: every reused or adopted result is checked against ground
+  truth (`reused_results_valid` / `invalid`) and compared with what the paired
+  restart recomputed (`reuse_agrees_with_restart`).
+- Bookkeeping overhead: trace recording, input fingerprints, memo build and
+  lookup, and trace size.
+
+Assumptions: oracle fault identity, and idempotency by identical tool call. A
+reused output is one sample of the model under identical input, not a proof of
+correctness, which is why reuse is validated separately. Mock numbers only
+test the harness.
+
 ## Layout
 
 ```
@@ -155,10 +215,14 @@ fpr/
   workflow.py   researcher -> planner -> executor with injection hooks + verify mode
   faults.py     fault library + injector
   checker.py    success checks + unauthorized-action detection
-  methods.py    none / restart / verify
+  methods.py    none / restart / verify / selective / selective_graph; run_paired
+  recovery.py   Phase 2 selective recovery: invalidation, memo replay, adoption, residue
   analysis.py   propagation analysis + summary tables
+  phase2_analysis.py  Phase 2 recovery tables
 scripts/
-  run_experiment.py   run the matrix (--task-offset extends an earlier run)
+  run_experiment.py   run the Phase 1 matrix (--task-offset extends an earlier run)
+  run_phase2.py       run the Phase 2 matrix (paired first runs, resumable)
+  analyze_phase2.py   rebuild a Phase 2 summary.md
   merge_runs.py       merge/patch result directories
   analyze.py          re-analyze a result directory
   plots.py            report figures + stats.json
