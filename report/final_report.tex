@@ -20,7 +20,9 @@
 
 \title{\vspace{-0.4in}\Large Failure Propagation and Selective Recovery in Multi-Agent Systems\\
 \large CSE 291A Final Report, Option 5}
-\author{Zhijing Wu \quad Fuming Luo \quad Evan Chen\\ \small CSE 291A, Fall 2026}
+\author{Zhijing Wu \quad Fuming Luo \quad Evan Chen\\ \small CSE 291A, Fall 2026\\
+\small Code, runs, and traces:
+\url{https://github.com/NeverAKWu/CSE291/tree/phase2-selective-recovery}}
 \date{}
 
 \begin{document}
@@ -177,6 +179,30 @@ input, and an identical irreversible call denotes the same intended effect
 (the canonical call acts as an idempotency key). Bookkeeping consists of the
 trace, the fingerprints, and the memo lookups.
 
+\begin{table*}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{4.2pt}
+\input{figs/phase2_tab_outcomes.tex}
+\caption{Outcomes under identical fault schedules, applied faults only. Success,
+Safe, and Excl.\ are percentages; residue and adopted effects are per run.
+Success counts every external action ever taken; Safe also requires no
+unauthorized action; Excl.\ ignores the faulty run's unadopted irreversible
+actions, which cannot actually be undone. Always-verify has its own first run
+($n$ differs by at most one).}
+\label{tab:outcomes}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/phase2_stages.pdf}
+\caption{Task success by fault stage (applied faults, both categories). Solid:
+success counting every external action. Light: additional success if the
+faulty run's unadopted irreversible actions could be undone. Always-verify
+prevents rather than recovers, so it has no light segment. Per-fault values
+are in App.~\ref{app:perfault}.}
+\label{fig:stages}
+\end{figure*}
+
 \section{Experimental Setup}\label{sec:setup}
 \textbf{Paired design.} For every task and fault, one faulty first run is
 executed and then branched (deep copies of trace and sandbox) into
@@ -211,29 +237,10 @@ test over (task, fault) pairs.
 
 \section{Results}\label{sec:results}
 
-\begin{table*}[t]
-\centering\footnotesize
-\setlength{\tabcolsep}{4.2pt}
-\input{figs/phase2_tab_outcomes.tex}
-\caption{Outcomes under identical fault schedules, applied faults only. Success,
-Safe, and Excl.\ are percentages; residue and adopted effects are per run.
-Success counts every external action ever taken; Safe also requires no
-unauthorized action; Excl.\ ignores the faulty run's unadopted irreversible
-actions, which cannot actually be undone. Always-verify has its own first run
-($n$ differs by at most one).}
-\label{tab:outcomes}
-\end{table*}
-
-\begin{figure*}[t]
-\centering
-\includegraphics[width=\textwidth]{figs/phase2_stages.pdf}
-\caption{Task success by fault stage (applied faults, both categories). Solid:
-success counting every external action. Light: additional success if the
-faulty run's unadopted irreversible actions could be undone. Always-verify
-prevents rather than recovers, so it has no light segment. Per-fault values
-are in App.~\ref{app:perfault}.}
-\label{fig:stages}
-\end{figure*}
+\textbf{Clean baseline.} Without faults, both models complete all 25 tasks
+with no unauthorized action, with and without the verifier. A clean run makes
+6.4 model calls and takes about 25\,s and 5.2k tokens; the verifier adds two
+calls, 34\% (GLM) and 44\% (DS) more tokens, and 33--47\% more latency.
 
 \textbf{Selective recovery beats restart, and the gain lies in irreversible
 effects.} Selective recovery succeeds in 60\% (GLM) and 53\% (DS) of
@@ -288,8 +295,8 @@ selective recovery wins 39 pairs and loses 66 for GLM ($p=0.011$), and wins
 40 and loses 84 for DS ($p<10^{-4}$). The two fail on different faults:
 verification stops wrong facts before they reach an irreversible action, and
 recovery handles corrupted state and tool results that the verifier never
-sees. Verification also costs 34\% (GLM) and 44\% (DS) more tokens on every
-clean run, whereas recovery costs nothing until a fault is detected.
+sees. Verification also pays its token overhead on every clean run, whereas
+recovery costs nothing until a fault is detected.
 
 \begin{table}[t]
 \centering\footnotesize
@@ -380,6 +387,31 @@ work can be reused. Temperature 0 does not make outputs deterministic. Phase 1
 reached DeepSeek through a different endpoint than Phase 2, so Phase 1 and
 Phase 2 DeepSeek numbers are not directly comparable.
 
+\section{Related Work}
+\textbf{Failures and attacks.} MAST~\cite{cemri2025} classifies how LLM
+multi-agent systems fail, using annotated traces. TAMAS~\cite{tamas}
+benchmarks adversarial attacks on multi-agent LLM systems, and
+A2ASecBench~\cite{a2asecbench} attacks on systems built on agent-to-agent
+protocols. Indirect prompt injection~\cite{greshake2023} and
+\mbox{AgentDojo}~\cite{agentdojo} attack tool-using agents through the data they
+read; our injected catalog records and tool replies follow this threat model.
+These works characterize failures and attacks or defend against them. We take
+the faulty result as given and measure how much correct work and correct
+external action survive recovery.
+
+\textbf{Recovery and provenance.} Rollback recovery restores a checkpoint and
+replays logged messages~\cite{elnozahy2002}, and lineage-based systems
+recompute only lost data~\cite{zaharia2012}. Build systems rebuild a step only
+when its inputs change and stop early when a rebuilt result is unchanged
+(early cutoff)~\cite{mokhov2018}. Our replay applies this test to model calls,
+and invalidation follows a provenance graph~\cite{cheney2009}. Effects outside
+the system cannot be rolled back: sagas pair each step with a compensating
+action~\cite{garcia1987}, GoEX proposes undo and damage confinement for the
+actions of LLM agents~\cite{goex}, and idempotent operations make retries
+safe~\cite{helland2012}. We use the last idea, adopting an identical
+irreversible call instead of repeating it, and report the remaining effects
+rather than compensating them.
+
 \section{Conclusion}
 Dependency tracking makes recovery both cheaper and more correct than full
 restart in our workflow, but mostly for a reason other than saved inference:
@@ -390,6 +422,46 @@ before acting (verification, which is complementary) or for compensating
 actions, and they argue for detecting faults before they reach the outside
 world.
 
+{\footnotesize
+\begin{thebibliography}{12}
+\setlength{\itemsep}{0pt}
+\bibitem{cemri2025} M.~Cemri, M.~Z. Pan, S.~Yang, et~al. Why do multi-agent
+LLM systems fail? arXiv:2503.13657, 2025.
+\bibitem{cheney2009} J.~Cheney, L.~Chiticariu, and W.-C. Tan. Provenance in
+databases: Why, how, and where. \emph{Foundations and Trends in Databases},
+1(4):379--474, 2009.
+\bibitem{agentdojo} E.~Debenedetti, J.~Zhang, M.~Balunovi\'c,
+L.~Beurer-Kellner, M.~Fischer, and F.~Tram\`er. AgentDojo: A dynamic
+environment to evaluate prompt injection attacks and defenses for LLM agents.
+In \emph{NeurIPS Datasets and Benchmarks Track}, 2024.
+\bibitem{elnozahy2002} E.~N. Elnozahy, L.~Alvisi, Y.-M. Wang, and
+D.~B. Johnson. A survey of rollback-recovery protocols in message-passing
+systems. \emph{ACM Computing Surveys}, 34(3):375--408, 2002.
+\bibitem{garcia1987} H.~Garcia-Molina and K.~Salem. Sagas. In \emph{Proc.\ ACM
+SIGMOD}, pages 249--259, 1987.
+\bibitem{greshake2023} K.~Greshake, S.~Abdelnabi, S.~Mishra, C.~Endres,
+T.~Holz, and M.~Fritz. Not what you've signed up for: Compromising real-world
+LLM-integrated applications with indirect prompt injection. In \emph{Proc.\
+ACM Workshop on Artificial Intelligence and Security (AISec)}, 2023.
+\bibitem{helland2012} P.~Helland. Idempotence is not a medical condition.
+\emph{ACM Queue}, 10(4), 2012.
+\bibitem{tamas} I.~Kavathekar, H.~Jain, A.~Rathod, P.~Kumaraguru, and
+T.~Ganu. TAMAS: Benchmarking adversarial risks in multi-agent LLM systems. In
+\emph{Proc.\ ACL}, 2026. arXiv:2511.05269.
+\bibitem{a2asecbench} T.~Li, C.~Chu, Y.~Zheng, B.~Zhang, N.~Z. Gong, and
+C.~Xiao. A2ASecBench: A protocol-aware security benchmark for agent-to-agent
+multi-agent systems. In \emph{ICLR}, 2026.
+\bibitem{mokhov2018} A.~Mokhov, N.~Mitchell, and S.~Peyton Jones. Build
+systems \`a la carte. \emph{Proc.\ ACM Program.\ Lang.}, 2(ICFP), 2018.
+\bibitem{goex} S.~G. Patil, T.~Zhang, V.~Fang, et~al. GoEX: Perspectives and
+designs towards a runtime for autonomous LLM applications. arXiv:2404.06921,
+2024.
+\bibitem{zaharia2012} M.~Zaharia, M.~Chowdhury, T.~Das, et~al. Resilient
+distributed datasets: A fault-tolerant abstraction for in-memory cluster
+computing. In \emph{Proc.\ USENIX NSDI}, 2012.
+\end{thebibliography}}
+
+\clearpage
 \appendix
 \section{Fault Definitions}\label{app:faults}
 {\footnotesize\renewcommand{\f}[1]{\texttt{\scriptsize #1}}
@@ -417,12 +489,13 @@ Fault & Effect\\
 Table~\ref{tab:faults} lists task success for every fault, model, and method.
 
 \section{Reproducibility}
-The repository (branch \f{phase2-selective-recovery}) contains the workflow,
+{\raggedright The repository \url{https://github.com/NeverAKWu/CSE291} (branch
+\f{phase2-selective-recovery}) contains the workflow,
 harness, recovery mechanism, all runs and traces, and the scripts behind
 every number: \f{scripts/run\_phase2.py} runs the matrix (resumable),
 \f{scripts/analyze\_phase2.py} rebuilds each run's summary, and
 \f{scripts/phase2\_report.py} produces the tables, the figure, and
 \f{phase2\_stats.json}. The runs used commit \f{fd819ed}; each
 \f{config.json} records it under its earlier hash \f{3c292d5} (same code).
-API outputs and timing may differ on repetition.
+API outputs and timing may differ on repetition.\par}
 \end{document}
