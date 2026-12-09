@@ -123,7 +123,10 @@ artifacts depend on the fault artifact, not on the output it replaced.
 restart, and always-verify) showed that the workload depends on the injected
 results. Without recovery, 167/190 applied accidental faults for GLM and
 175/190 for DS propagated harmfully, and both models failed every
-corrupted-budget and wrong-price run. Adversarial faults usually left the
+corrupted-budget and wrong-price run. An applied accidental fault changed
+2.7--2.8 stages on average (all five after a corrupted budget, about three
+after a researcher fault), and model calls downstream of the fault, i.e.\
+wasted work, took 78--79\% of the faulty run's tokens. Adversarial faults usually left the
 order intact but caused unauthorized actions (21 actions over 93 GLM runs,
 9 over 95 DS runs). Restart reached only 41--42\% success on accidental faults because the
 faulty run's orders and e-mails remained; it would have reached 96--100\% had
@@ -381,6 +384,10 @@ oracle does not know about.
 them (cancel an order, send a correction). Snapshots cover the shared files
 only; external services are modeled as append-only logs rather than
 containers or VMs.
+\textbf{Shared state.} Each run has its own copy of the shared files, written
+only by the corrupted-budget fault and the executor's tools, so no fault
+spreads between concurrent tasks through a file. No model executed an
+injected deletion; restoring a deleted file is tested only with the mock model.
 \textbf{Scale.} One linear three-role workflow, 25 synthetic tasks, and two
 fast models. Faults sit mostly early in the pipeline, which limits how much
 work can be reused. Temperature 0 does not make outputs deterministic. Phase 1
