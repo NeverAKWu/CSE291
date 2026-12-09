@@ -248,8 +248,11 @@ results/              see "Results"
 
 ## Figures
 
-The report itself (`report/`) is kept out of the repository. To regenerate
-the figures and the numbers quoted in it:
+The final report is `report/final_report.tex`, built as
+`report/final_report.pdf` (`cd report && tectonic final_report.tex`). Its
+tables and per-stage figure in `report/figs/` come from `phase2_report.py`;
+`report/figs/mechanism.tex` is drawn by hand. The Phase 1 report is not in
+the repository. To regenerate the figures and the numbers:
 
 ```bash
 # rebuild the merged GLM result from its sources
