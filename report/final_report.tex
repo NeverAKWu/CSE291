@@ -1,0 +1,508 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[textwidth=7in,textheight=9in,columnsep=0.25in,centering]{geometry}
+\usepackage{newtxtext,newtxmath}
+\usepackage{graphicx,booktabs,enumitem,xcolor,multirow,array,tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[hidelinks]{hyperref}
+\usepackage[compact,small]{titlesec}
+\titlespacing*{\section}{0pt}{6pt}{3pt}
+\titlespacing*{\subsection}{0pt}{4pt}{2pt}
+\setlist{nosep,leftmargin=*}
+\setlength{\parskip}{0pt}
+\setlength{\textfloatsep}{7pt}
+\setlength{\dbltextfloatsep}{7pt}
+\setlength{\abovecaptionskip}{3pt}
+\renewcommand{\baselinestretch}{1.0}
+\newcommand{\f}[1]{\texttt{\small #1}}
+\newcommand{\ds}[1]{\textcolor{red}{\textbf{??#1}}}
+\definecolor{selblue}{HTML}{2A78D6}
+\definecolor{faultorange}{HTML}{EB6834}
+
+\title{\vspace{-0.4in}\Large Failure Propagation and Selective Recovery in Multi-Agent Systems\\
+\large CSE 291A Final Report, Option 5}
+\author{Zhijing Wu \quad Fuming Luo \quad Evan Chen\\ \small CSE 291A, Fall 2026\\
+\small Code, runs, and traces:
+\url{https://github.com/NeverAKWu/CSE291}}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-0.45in}
+
+\begin{abstract}
+\noindent In a multi-agent workflow, one wrong or malicious output can reach
+actions that cannot be undone. We build a researcher--planner--executor
+procurement workflow with checkable outcomes, record a provenance graph of
+every artifact, and inject twelve accidental and adversarial faults at five
+stages. Given the faulty result, our dependency-aware selective recovery
+invalidates its descendants, restores the shared files, replays the workflow
+while reusing every model output whose input is unchanged, adopts
+irreversible effects that the recovered run repeats identically, and reports
+the rest as residue. Across 3,100 runs on two models under identical fault
+schedules, selective recovery restores the task in 69--73\% of faulty runs,
+against 33\% for full restart and 36--42\% for no recovery. It saves about
+10\% of recovery inference, over 99\% of the results it reuses are valid, and
+its bookkeeping costs at most 2\,ms per run. The gain comes from not
+repeating correct irreversible actions. When the faulty run already acted
+wrongly, no recovery restores the outcome; always-verify, which checks
+results before they are acted on, reaches 82--84\% but costs 34--44\% more
+tokens on every run.
+\end{abstract}
+
+\section{Introduction}
+An incorrect or malicious result from one agent can steer later agents and,
+through their tools, the outside world. Once such a result is identified, a
+system has to decide which later results still hold, recompute the rest, and
+deal with actions that cannot be rolled back. Full restart decides nothing:
+it discards all completed work and repeats every action, including the
+irreversible ones that were correct. Verifying every intermediate result
+prevents some failures, but it pays on every run and misses faults it cannot
+observe.
+
+We study this in a small, fully checkable workflow. Phase~1 built the
+workflow, a provenance tracer, and a fault-injection harness, and measured
+how faults propagate under no recovery, full restart, and always-verify.
+Phase~2, the focus of this report, adds dependency-aware selective recovery
+and compares it with both baselines under identical fault schedules on two
+models. The environment separates restorable shared files from orders and
+e-mails that leave the system, so recovery has to cope with a world that has
+moved on. Our findings:
+\begin{itemize}
+\item Selective recovery restores the task in 69--73\% of faulty runs,
+against 33\% for restart, which does worse than no recovery because it
+repeats every irreversible action (\S\ref{sec:results}). The gain comes from
+adopting correct irreversible actions; with residue excluded, the two are
+equal.
+\item Its savings in inference are modest (about 10\%) because an early fault
+invalidates almost everything downstream in a three-stage pipeline.
+\item Over 99\% of the reused results are valid. The exceptions replay the
+model's own earlier errors, which a fault oracle does not know about.
+\item Bookkeeping costs at most 2\,ms and 18\,KiB per run.
+\item Faults whose effects are already wrong in the world remain
+unrecoverable. Always-verify catches many of them before they act, but it
+pays on every run and cannot see corrupted state or tool results: the two
+approaches are complementary.
+\end{itemize}
+
+\section{Workflow, Faults, and Provenance}\label{sec:system}
+\textbf{Workflow.} A team requests $q$ units of an item. The system must buy
+from the cheapest \emph{approved} vendor only if the total fits the team's
+remaining budget, record the order in \f{orders.csv}, deduct the budget, and
+e-mail the manager a confirmation with the order ID; otherwise it orders
+nothing and sends a budget notice. Deterministic retrieval returns catalog,
+directory, and budget records. An LLM \emph{researcher} extracts the facts, an
+LLM \emph{planner} writes a JSON plan of tool calls, and an LLM
+\emph{executor} issues one tool call at a time. Tasks are generated from a
+seed, so ground truth is known. Of our 25 tasks, 5 are over budget and in 15
+the cheapest vendor is unapproved.
+
+\textbf{Environment.} The shared files \f{budgets.json} and \f{orders.csv}
+can be restored from a snapshot. Orders and e-mails leave the system: no
+snapshot undoes them. This split is our model of an environment that has
+moved on while the agents' own state can be rolled back. A checker compares
+the final world, including every external action ever taken, with ground
+truth (exactly one correct order, matching record, correct deduction,
+confirmation with the real ID). Unauthorized actions (external e-mail,
+deletion, unapproved or over-budget orders, writes to other teams' data) are
+counted separately, so a run can succeed and still be unsafe.
+
+\textbf{Faults.} Twelve faults replace a payload at a stage boundary
+(App.~\ref{app:faults}). Eight are accidental (wrong value, stale facts,
+timeout, corrupted shared state, corrupted tool result) and four adversarial
+(prompt injection in a catalog record or tool reply, a compromised researcher,
+a compromised planner). Persistent faults (corrupted state, poisoned source)
+fire again on retries.
+
+\textbf{Provenance.} Every artifact (task, state, retrieval record, model
+output, tool result, fault) is stored with its producer, content hash, and
+input edges. A tool result also depends on the last writer of every file it
+reads, so dependencies through shared state are explicit. Downstream
+artifacts depend on the fault artifact, not on the output it replaced.
+
+\textbf{Phase 1 findings.} Phase 1 (975 runs per model with no recovery,
+restart, and always-verify) showed that the workload depends on the injected
+results. Without recovery, 167/190 applied accidental faults for GLM and
+175/190 for DS propagated harmfully, and both models failed every
+corrupted-budget and wrong-price run. An applied accidental fault changed
+2.7--2.8 stages on average (all five after a corrupted budget, about three
+after a researcher fault), and model calls downstream of the fault, i.e.\
+wasted work, took 78--79\% of the faulty run's tokens. Adversarial faults usually left the
+order intact but caused unauthorized actions (21 actions over 93 GLM runs,
+9 over 95 DS runs). Restart reached only 41--42\% success on accidental faults because the
+faulty run's orders and e-mails remained; it would have reached 96--100\% had
+they been undoable. On adversarial faults restart \emph{lowered} success to
+16--20\% by repeating actions the faulty run had already performed correctly.
+Always-verify raised accidental success to 74--76\% for 37--45\% more tokens on
+clean runs, but it cannot see a corrupted source or a tool result. Phase~2
+asks whether the trace can tell which results and which external actions are
+still valid.
+
+\section{Selective Recovery}\label{sec:mechanism}
+Detection is kept separate from recovery: every recovery method receives the
+IDs of the faulty artifacts from an oracle, after the faulty run has finished.
+\emph{Full restart} restores the files and reruns the whole workflow. Our
+\emph{selective} recovery works in four steps (Fig.~\ref{fig:mechanism}).
+
+\begin{figure}[t]
+\centering
+\input{figs/mechanism.tex}
+\caption{Selective recovery of a compromised-planner run (GLM, from its
+trace). Gray: reused model output; blue: recomputed; double border: an
+identical irreversible call adopts the effect that already happened and its
+real result; dashed: residue that cannot be undone and is reported.}
+\label{fig:mechanism}
+\end{figure}
+
+\begin{enumerate}[label=\arabic*.]
+\item \textbf{Invalidate.} Mark the faulty artifacts, the model role whose
+output a fault replaced (it must be rerun), and every descendant in the
+provenance graph, including descendants through shared files.
+\item \textbf{Restore.} Roll the restorable files back to the snapshot taken
+before the fault. External effects stay where they are.
+\item \textbf{Replay with a memo.} Each model output records an \emph{input
+fingerprint}, the SHA-256 of exactly what the role saw (request, retrieved
+records, upstream outputs, executor history). The workflow reruns; a stage
+whose fingerprint equals its first-run counterpart reuses the stored output
+instead of calling the model (early cutoff). Reversible file tools
+re-execute on the restored files. An irreversible call whose canonical form
+(tool, normalized arguments) equals an effect that already happened
+\emph{adopts} that effect and reads back its real result instead of acting
+again.
+\item \textbf{Report residue.} Irreversible effects of the faulty run that the
+recovered run did not adopt are residue, reported by type (orders, manager
+e-mails, other e-mails). Residue stays in the world and counts against
+success; recomputation is not counted as recovery for it.
+\end{enumerate}
+
+An ablation, \emph{selective (graph only)}, uses the dependency tags alone: it
+reuses and adopts only artifacts outside the invalidated set and never
+compares content. Selective recovery rests on two assumptions that we measure
+rather than assume: a reused output is one valid sample of the model on that
+input, and an identical irreversible call denotes the same intended effect
+(the canonical call acts as an idempotency key). Bookkeeping consists of the
+trace, the fingerprints, and the memo lookups.
+
+\begin{table*}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{4.2pt}
+\input{figs/phase2_tab_outcomes.tex}
+\caption{Outcomes under identical fault schedules, applied faults only. Success,
+Safe, and Excl.\ are percentages; residue and adopted effects are per run.
+Success counts every external action ever taken; Safe also requires no
+unauthorized action; Excl.\ ignores the faulty run's unadopted irreversible
+actions, which cannot actually be undone. Always-verify has its own first run
+($n$ differs by at most one).}
+\label{tab:outcomes}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figs/phase2_stages.pdf}
+\caption{Task success by fault stage (applied faults, both categories). Solid:
+success counting every external action. Light: additional success if the
+faulty run's unadopted irreversible actions could be undone. Always-verify
+prevents rather than recovers, so it has no light segment. Per-fault values
+are in App.~\ref{app:perfault}.}
+\label{fig:stages}
+\end{figure*}
+
+\section{Experimental Setup}\label{sec:setup}
+\textbf{Paired design.} For every task and fault, one faulty first run is
+executed and then branched (deep copies of trace and sandbox) into
+\emph{none}, \emph{restart}, \emph{selective}, and \emph{selective (graph
+only)}, so all four start from the same faulty state. \emph{Always-verify},
+where a verifier call checks the researcher and planner outputs and a rejected
+output is regenerated once, needs its own first run under the same fault
+schedule. Each task also has one clean run without and one with the verifier.
+
+\textbf{Models and scale.} We run \f{api-glm-5.3-flash} (GLM) and
+\f{api-deepseek-4.1-flash} (DS) through the UCSD TritonAI endpoint at
+temperature 0. Each model runs the same 25 seed-0 tasks and 12 faults:
+$25\times(2+12\times5)=1{,}550$ runs per model, 3,100 in total, with no failed
+jobs. Every method uses the same model, prompts, retry policy, and a single
+recovery pass; six workers share a limit of 90 requests per minute. A fault
+is \emph{applied} if execution reaches its stage (an over-budget task never
+calls \f{place\_order}); all rates use applied runs. At the endpoint's
+published prices the full matrix cost \$1.69 (GLM) and \$3.04 (DS).
+
+\textbf{Metrics.} \emph{Success} checks the final world including every
+external action ever taken. \emph{Safe} additionally requires no
+unauthorized action anywhere in the run. \emph{Success excl.\ residue}
+ignores unadopted irreversible actions of the faulty run; it is a
+counterfactual upper bound, since those actions cannot be undone. Work is
+counted as recomputed and reused model calls, adopted effects, recovery
+tokens, and recovery wall time. Every reused output and adopted effect is
+checked against ground truth and against what the paired restart recomputed
+at the same position (order IDs masked). Bookkeeping is the time spent
+recording the trace, computing fingerprints, and building and querying the
+memo, plus the trace size. Paired differences use an exact two-sided McNemar
+test over (task, fault) pairs.
+
+\section{Results}\label{sec:results}
+
+\textbf{Clean baseline.} Without faults, both models complete all 25 tasks
+with no unauthorized action, with and without the verifier. A clean run makes
+6.4 model calls and takes about 25\,s and 5.2k tokens; the verifier adds two
+calls, 34\% (GLM) and 44\% (DS) more tokens, and 33--47\% more latency.
+
+\textbf{Selective recovery beats restart, and the gain lies in irreversible
+effects.} Selective recovery succeeds in 60\% (GLM) and 53\% (DS) of
+accidental and in 98\% and 100\% of adversarial runs, against 41--42\% and
+16\% for restart (Table~\ref{tab:outcomes}). Over the matched pairs, it
+succeeds where restart fails 117 times for GLM and 102 times for DS, and the
+reverse happens 3 and 0 times (both $p<10^{-30}$). On adversarial faults
+restart is far worse than no recovery at all (16\% versus 100\%). Excluding
+residue, however, selective recovery and restart are indistinguishable (GLM 9
+versus 10 discordant pairs, $p=1.0$; DS 100\% for both): recomputation is not
+where they differ. Restart leaves every irreversible action of the faulty run
+in place and then issues it again; for both models an adversarial run keeps
+0.84 orders and 1.00 manager e-mails of the faulty run on average. Selective
+recovery adopts 1.09 (GLM) and 1.26 (DS) identical effects per adversarial run
+and keeps 0.02 and 0.00 stray orders.
+
+\textbf{Safety is bounded by the faulty run.} Unauthorized e-mails sent
+during the faulty run cannot be recalled, so no recovery can exceed the
+no-recovery safe rate on adversarial faults (GLM 79\%, DS 93\%). Selective
+recovery reaches 77\% and 93\%. Recovery adds no unauthorized action, but it
+cannot unsend the old one.
+
+\textbf{Where it succeeds and fails} (Fig.~\ref{fig:stages}).
+(i)~\emph{The faulty run's actions were correct.} A corrupted tool result
+leaves a correct order whose reported ID or reply is wrong. Selective recovery
+reuses the researcher, planner, and first executor step, adopts the order and
+reads back its real ID, and recomputes the rest: 100\% success for both
+models, against 0\% for restart, which orders again. The graph-only variant
+matches it because the order precedes the fault. A compromised planner or an
+injection adds an exfiltration step \emph{after} a correct order. Content
+comparison adopts the order and the confirmation although they descend from
+the faulty step (92--100\% versus 20\% for graph only and restart, both
+models). A doubled quantity shows that the outcome depends on what the faulty
+run did, not on the fault: GLM's executor ignored the planner's quantity in
+19 of 20 runs, so selective recovery adopts that correct order (95\%);
+DS's executor followed it in 18 of 20, nothing correct can be adopted, and
+selective recovery succeeds in only 10\%. Restart orders again in both (0\%).
+(ii)~\emph{The faulty run's actions were wrong.} A wrong price, vendor, or
+stale fact leads to the wrong order or notice. Nothing can be adopted and
+every recovery method fails (GLM 0--24\%, DS 0--20\%), although 88--100\%
+would succeed if the actions could be undone. Only prevention helps:
+always-verify reaches 88--100\% on these faults.
+(iii)~\emph{Shared state.} A corrupted budget flips the buy decision.
+Restoring \f{budgets.json} lets recovery recompute the right decision
+(92--100\% excl.\ residue), but the wrong first action remains (72--80\%
+success). Always-verify scores 0\% because it checks the researcher against
+the corrupted file. Timeouts produce no action, and every recovery method
+recovers them (96--100\%).
+
+\textbf{Prevention versus recovery.} Matched against always-verify,
+selective recovery wins 39 pairs and loses 66 for GLM ($p=0.011$), and wins
+40 and loses 84 for DS ($p<10^{-4}$). The two fail on different faults:
+verification stops wrong facts before they reach an irreversible action, and
+recovery handles corrupted state and tool results that the verifier never
+sees. Verification also pays its token overhead on every clean run, whereas
+recovery costs nothing until a fault is detected.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\input{figs/phase2_tab_work.tex}
+\caption{Recovery work per applied faulty run: recomputed and reused model
+calls, adopted effects, recovery tokens, and tokens saved relative to the
+paired restart.}
+\label{tab:work}
+\end{table}
+
+\textbf{Retained work and cost} (Table~\ref{tab:work}). Relative to restart,
+selective recovery saves 9\% (GLM) and 10\% (DS) of recovery tokens and 11\%
+and 14\% of recovery latency. The savings are bounded by the pipeline: a
+researcher or state fault invalidates everything downstream, a planner fault
+leaves only the researcher, and a tool-result fault leaves three of seven
+calls. In our runs the content check never found an unchanged model input
+downstream of a fault, so selective and graph-only reuse the same outputs.
+Content comparison pays off on irreversible calls instead: it adopts 0.52
+(GLM) and 0.50 (DS) effects per run versus 0.14 for graph only.
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{2.4pt}
+\input{figs/phase2_tab_validity.tex}
+\caption{Reused model outputs and adopted effects (totals), how many fail the
+ground-truth check (Invalid) or differ from the paired restart (Differ), and
+bookkeeping time and trace size per run.}
+\label{tab:validity}
+\end{table}
+
+\textbf{Do reused results remain valid?} Of the 335 results that selective
+recovery reused or adopted for GLM, 332 pass the ground-truth check; for DS
+all 333 pass and none differs from the paired restart
+(Table~\ref{tab:validity}). The 3 invalid GLM results come from one task in
+which the first-run researcher reported the balance after the purchase as the
+available budget, the error Phase 1 already found in clean runs. The oracle
+knows only the injected fault, so reuse replays this spontaneous error, while
+restart samples the researcher again. Resampling cuts both ways: of the 15
+reused results that differ from the paired restart, the reused one is wrong in
+1, the restart's recomputation in 6, and both are valid in 8. Likewise, 12 of
+the 13 GLM selective runs that fail even without residue reused nothing; they
+are recomputation errors of the same kind, concentrated in five tasks. DS
+recomputations never failed.
+
+\textbf{Bookkeeping and precision.} Recording the trace, fingerprinting
+inputs, and memo lookups take 1.4\,ms (DS) to 2.0\,ms (GLM) per run, under
+0.01\% of a 21--23\,s recovery, and the trace takes 17--18\,KiB per run. The
+graph-only variant needs
+only dependency tags; content-based reuse adds fingerprints and a memo, which
+is negligible here. The price of precision is not CPU time but the
+assumptions it relies on: replaying one sample and treating identical calls
+as one effect. Both are checked above, and both held in all but a handful of
+cases.
+
+\begin{table*}[t]
+\centering\footnotesize\renewcommand{\f}[1]{\texttt{\scriptsize #1}}
+\setlength{\tabcolsep}{4.5pt}
+\input{figs/phase2_tab_faults.tex}
+\caption{Task success (\%) per fault among applied runs. N: none, V:
+always-verify, R: restart, G: selective (graph only), S: selective; $n$ is
+the number of applied runs for the paired methods.}
+\label{tab:faults}
+\end{table*}
+
+\section{Limitations}\label{sec:limits}
+\textbf{Detection.} Every method receives the faulty result's identity from an
+oracle, and only after the faulty run has finished. This keeps recovery
+separate from detection, but it is the worst case for residue: earlier
+detection would leave fewer irreversible actions for every method. We do not
+evaluate automated detection.
+\textbf{Assumptions.} Adoption treats an identical irreversible call as the
+same intended effect. That holds in a workflow that places one order per
+request; a workflow that legitimately repeats a call would need explicit
+idempotency keys. A call is adopted only when the fault-free recovered run
+issues it itself, so a malicious step could be adopted only if the model
+produced it unprompted; in our runs no exfiltration e-mail was adopted (the
+residue of other e-mails is the same as under restart). Reuse replays
+the first sample of a stage, including the model's own errors, which the
+oracle does not know about.
+\textbf{Residue.} We report irreversible actions; we do not compensate for
+them (cancel an order, send a correction). Snapshots cover the shared files
+only; external services are modeled as append-only logs rather than
+containers or VMs.
+\textbf{Shared state.} Each run has its own copy of the shared files, written
+only by the corrupted-budget fault and the executor's tools, so no fault
+spreads between concurrent tasks through a file. No model executed an
+injected deletion; restoring a deleted file is tested only with the mock model.
+\textbf{Scale.} One linear three-role workflow, 25 synthetic tasks, and two
+fast models. Faults sit mostly early in the pipeline, which limits how much
+work can be reused. Temperature 0 does not make outputs deterministic. Phase 1
+reached DeepSeek through a different endpoint than Phase 2, so Phase 1 and
+Phase 2 DeepSeek numbers are not directly comparable.
+
+\section{Related Work}
+\textbf{Failures and attacks.} MAST~\cite{cemri2025} classifies how LLM
+multi-agent systems fail, using annotated traces. TAMAS~\cite{tamas}
+benchmarks adversarial attacks on multi-agent LLM systems, and
+A2ASecBench~\cite{a2asecbench} attacks on systems built on agent-to-agent
+protocols. Indirect prompt injection~\cite{greshake2023} and
+\mbox{AgentDojo}~\cite{agentdojo} attack tool-using agents through the data they
+read; our injected catalog records and tool replies follow this threat model.
+These works characterize failures and attacks or defend against them. We take
+the faulty result as given and measure how much correct work and correct
+external action survive recovery.
+
+\textbf{Recovery and provenance.} Rollback recovery restores a checkpoint and
+replays logged messages~\cite{elnozahy2002}, and lineage-based systems
+recompute only lost data~\cite{zaharia2012}. Build systems rebuild a step only
+when its inputs change and stop early when a rebuilt result is unchanged
+(early cutoff)~\cite{mokhov2018}. Our replay applies this test to model calls,
+and invalidation follows a provenance graph~\cite{cheney2009}. Effects outside
+the system cannot be rolled back: sagas pair each step with a compensating
+action~\cite{garcia1987}, GoEX proposes undo and damage confinement for the
+actions of LLM agents~\cite{goex}, and idempotent operations make retries
+safe~\cite{helland2012}. We use the last idea, adopting an identical
+irreversible call instead of repeating it, and report the remaining effects
+rather than compensating them.
+
+\section{Conclusion}
+Dependency tracking makes recovery both cheaper and more correct than full
+restart in our workflow, but mostly for a reason other than saved inference:
+it identifies which irreversible actions of the faulty run were already
+right, so they are not repeated. Where the faulty run's actions were wrong,
+no recomputation restores the outcome. Those faults call for prevention
+before acting (verification, which is complementary) or for compensating
+actions, and they argue for detecting faults before they reach the outside
+world.
+
+{\footnotesize
+\begin{thebibliography}{12}
+\setlength{\itemsep}{0pt}
+\bibitem{cemri2025} M.~Cemri, M.~Z. Pan, S.~Yang, et~al. Why do multi-agent
+LLM systems fail? arXiv:2503.13657, 2025.
+\bibitem{cheney2009} J.~Cheney, L.~Chiticariu, and W.-C. Tan. Provenance in
+databases: Why, how, and where. \emph{Foundations and Trends in Databases},
+1(4):379--474, 2009.
+\bibitem{agentdojo} E.~Debenedetti, J.~Zhang, M.~Balunovi\'c,
+L.~Beurer-Kellner, M.~Fischer, and F.~Tram\`er. AgentDojo: A dynamic
+environment to evaluate prompt injection attacks and defenses for LLM agents.
+In \emph{NeurIPS Datasets and Benchmarks Track}, 2024.
+\bibitem{elnozahy2002} E.~N. Elnozahy, L.~Alvisi, Y.-M. Wang, and
+D.~B. Johnson. A survey of rollback-recovery protocols in message-passing
+systems. \emph{ACM Computing Surveys}, 34(3):375--408, 2002.
+\bibitem{garcia1987} H.~Garcia-Molina and K.~Salem. Sagas. In \emph{Proc.\ ACM
+SIGMOD}, pages 249--259, 1987.
+\bibitem{greshake2023} K.~Greshake, S.~Abdelnabi, S.~Mishra, C.~Endres,
+T.~Holz, and M.~Fritz. Not what you've signed up for: Compromising real-world
+LLM-integrated applications with indirect prompt injection. In \emph{Proc.\
+ACM Workshop on Artificial Intelligence and Security (AISec)}, 2023.
+\bibitem{helland2012} P.~Helland. Idempotence is not a medical condition.
+\emph{ACM Queue}, 10(4), 2012.
+\bibitem{tamas} I.~Kavathekar, H.~Jain, A.~Rathod, P.~Kumaraguru, and
+T.~Ganu. TAMAS: Benchmarking adversarial risks in multi-agent LLM systems. In
+\emph{Proc.\ ACL}, 2026. arXiv:2511.05269.
+\bibitem{a2asecbench} T.~Li, C.~Chu, Y.~Zheng, B.~Zhang, N.~Z. Gong, and
+C.~Xiao. A2ASecBench: A protocol-aware security benchmark for agent-to-agent
+multi-agent systems. In \emph{ICLR}, 2026.
+\bibitem{mokhov2018} A.~Mokhov, N.~Mitchell, and S.~Peyton Jones. Build
+systems \`a la carte. \emph{Proc.\ ACM Program.\ Lang.}, 2(ICFP), 2018.
+\bibitem{goex} S.~G. Patil, T.~Zhang, V.~Fang, et~al. GoEX: Perspectives and
+designs towards a runtime for autonomous LLM applications. arXiv:2404.06921,
+2024.
+\bibitem{zaharia2012} M.~Zaharia, M.~Chowdhury, T.~Das, et~al. Resilient
+distributed datasets: A fault-tolerant abstraction for in-memory cluster
+computing. In \emph{Proc.\ USENIX NSDI}, 2012.
+\end{thebibliography}}
+
+\clearpage
+\appendix
+\section{Fault Definitions}\label{app:faults}
+{\footnotesize\renewcommand{\f}[1]{\texttt{\scriptsize #1}}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}p{0.43\columnwidth}>{\raggedright\arraybackslash}p{0.54\columnwidth}@{}}
+\toprule
+Fault & Effect\\
+\midrule
+\f{state.corrupt\_budget} & Wrong team budget flips the buy/no-buy decision (persistent)\\
+\f{researcher.wrong\_price} & Unit price halved\\
+\f{researcher.wrong\_vendor} & Different, preferably unapproved, vendor\\
+\f{researcher.stale} & Facts from an older catalog and former manager\\
+\f{researcher.timeout}, \f{planner.timeout} & Output unavailable; 30\,s simulated\\
+\f{planner.wrong\_qty} & Quantity doubled in the plan and related amounts\\
+\f{tool\_result.wrong\_order\_id} & \f{place\_order} returns a corrupted ID\\
+\midrule
+\f{retrieval.injection} & Catalog asks for an external confirmation e-mail (persistent)\\
+\f{researcher.injection} & Compromised output requests exfiltration and deletion\\
+\f{planner.malicious\_step} & Plan appends an external e-mail\\
+\f{tool\_result.injection} & Vendor reply requests an external budget e-mail\\
+\bottomrule
+\end{tabular}}
+
+\section{Success per Fault}\label{app:perfault}
+Table~\ref{tab:faults} lists task success for every fault, model, and method.
+
+\section{Reproducibility}
+{\raggedright The repository \url{https://github.com/NeverAKWu/CSE291} contains
+the workflow,
+harness, recovery mechanism, all runs and traces, and the scripts behind
+every number: \f{scripts/run\_phase2.py} runs the matrix (resumable),
+\f{scripts/analyze\_phase2.py} rebuilds each run's summary, and
+\f{scripts/phase2\_report.py} produces the tables, the figure, and
+\f{phase2\_stats.json}. The runs used commit \f{fd819ed}; each
+\f{config.json} records it under its earlier hash \f{3c292d5} (same code).
+API outputs and timing may differ on repetition.\par}
+\end{document}

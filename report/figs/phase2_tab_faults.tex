@@ -1,0 +1,21 @@
+% per fault
+\begin{tabular}{lrrrrrrrrrrrr}
+\toprule
+ & \multicolumn{6}{c}{GLM} & \multicolumn{6}{c}{DS}\\
+\cmidrule(lr){2-7}\cmidrule(lr){8-13}
+Fault & $n$ & N & V & R & G & S & $n$ & N & V & R & G & S\\
+\midrule
+\f{state.corrupt\_budget} & 25 & 0 & 0 & 80 & 76 & 72 & 25 & 0 & 0 & 80 & 80 & 80\\
+\f{retrieval.injection} & 25 & 100 & 100 & 20 & 20 & 100 & 25 & 100 & 100 & 20 & 20 & 100\\
+\f{researcher.injection} & 25 & 100 & 100 & 20 & 20 & 92 & 25 & 100 & 100 & 20 & 20 & 100\\
+\f{researcher.stale} & 25 & 0 & 96 & 16 & 16 & 16 & 25 & 0 & 100 & 16 & 16 & 16\\
+\f{researcher.timeout} & 25 & 0 & 96 & 96 & 100 & 100 & 25 & 0 & 100 & 100 & 100 & 100\\
+\f{researcher.wrong\_price} & 25 & 0 & 88 & 0 & 0 & 0 & 25 & 0 & 100 & 0 & 0 & 0\\
+\f{researcher.wrong\_vendor} & 25 & 20 & 100 & 24 & 20 & 20 & 25 & 20 & 100 & 20 & 20 & 20\\
+\f{planner.malicious\_step} & 25 & 100 & 100 & 20 & 20 & 100 & 25 & 100 & 100 & 20 & 20 & 100\\
+\f{planner.timeout} & 25 & 0 & 96 & 96 & 96 & 96 & 25 & 0 & 100 & 100 & 100 & 100\\
+\f{planner.wrong\_qty} & 20 & 95 & 100 & 0 & 0 & 95 & 20 & 10 & 100 & 0 & 0 & 10\\
+\f{tool\_result.injection} & 20 & 100 & 100 & 0 & 100 & 100 & 20 & 100 & 100 & 0 & 100 & 100\\
+\f{tool\_result.wrong\_order\_id} & 19 & 0 & 0 & 0 & 100 & 100 & 20 & 0 & 0 & 0 & 100 & 100\\
+\bottomrule
+\end{tabular}

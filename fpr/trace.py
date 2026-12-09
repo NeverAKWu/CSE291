@@ -17,6 +17,12 @@ def content_hash(content) -> str:
     return hashlib.sha1(json.dumps(content, sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 
+def fingerprint(content) -> str:
+    """Full SHA-256 of canonical JSON. Phase 2 uses it as the memo key of a
+    model call: identical fingerprints mean the role saw identical input."""
+    return hashlib.sha256(json.dumps(content, sort_keys=True, default=str).encode()).hexdigest()
+
+
 @dataclass
 class Artifact:
     id: str
@@ -39,9 +45,11 @@ class Tracer:
         self.artifacts: list[Artifact] = []
         self.by_id: dict[str, Artifact] = {}
         self._t0 = time.perf_counter()
+        self.tracking_overhead_s = 0.0  # time spent recording artifacts (bookkeeping cost)
 
     def add(self, kind: str, producer: str, content, *, key: str, inputs=(), llm=None,
             injected: bool = False, **meta) -> str:
+        started = time.perf_counter()
         aid = f"a{len(self.artifacts):03d}"
         art = Artifact(
             id=aid, key=key, kind=kind, producer=producer, content=content,
@@ -54,6 +62,7 @@ class Tracer:
         )
         self.artifacts.append(art)
         self.by_id[aid] = art
+        self.tracking_overhead_s += time.perf_counter() - started
         return aid
 
     def descendants(self, roots) -> set[str]:

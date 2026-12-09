@@ -1,0 +1,20 @@
+% outcomes
+\begin{tabular}{llrrrrrrrrrr}
+\toprule
+ & & \multicolumn{5}{c}{GLM} & \multicolumn{5}{c}{DS}\\
+\cmidrule(lr){3-7}\cmidrule(lr){8-12}
+Faults & Method & Success & Safe & Excl. & Resid. & Adopt. & Success & Safe & Excl. & Resid. & Adopt.\\
+\midrule
+\multirow{5}{*}{\shortstack[l]{Accidental\\($n$=189/190)}} & none & 13 & 13 & 13 & -- & -- & 4 & 4 & 4 & -- & --\\
+ & always-verify & 73 & 73 & 73 & -- & -- & 76 & 76 & 76 & -- & --\\
+ & restart & 41 & 41 & 96 & 1.42 & .00 & 42 & 41 & 100 & 1.45 & .00\\
+ & selective (graph) & 51 & 51 & 97 & 1.32 & .10 & 52 & 51 & 100 & 1.35 & .11\\
+ & selective & 60 & 60 & 94 & 1.19 & .23 & 53 & 52 & 100 & 1.33 & .12\\
+\midrule
+\multirow{5}{*}{\shortstack[l]{Adversarial\\($n$=95/95)}} & none & 100 & 79 & 100 & -- & -- & 100 & 93 & 100 & -- & --\\
+ & always-verify & 100 & 99 & 100 & -- & -- & 100 & 100 & 100 & -- & --\\
+ & restart & 16 & 16 & 96 & 2.05 & .00 & 16 & 15 & 100 & 1.92 & .00\\
+ & selective (graph) & 37 & 37 & 100 & 1.84 & .21 & 37 & 36 & 100 & 1.71 & .21\\
+ & selective & 98 & 77 & 98 & .96 & 1.09 & 100 & 93 & 100 & .65 & 1.26\\
+\bottomrule
+\end{tabular}

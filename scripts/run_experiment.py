@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from fpr.analysis import summarize  # noqa: E402
 from fpr.faults import FAULTS  # noqa: E402
 from fpr.llm import make_llm  # noqa: E402
-from fpr.methods import METHODS, run_one  # noqa: E402
+from fpr.methods import METHODS, PHASE1_METHODS, run_one  # noqa: E402
 from fpr.tasks import make_task  # noqa: E402
 
 
@@ -33,7 +33,8 @@ def main():
     ap.add_argument("--task-offset", type=int, default=0,
                     help="first task index; tasks are deterministic per (seed, index), so runs can be extended")
     ap.add_argument("--faults", default="all", help="comma-separated fault names, or 'all'")
-    ap.add_argument("--methods", default=",".join(METHODS))
+    ap.add_argument("--methods", default=",".join(PHASE1_METHODS),
+                    help=f"comma-separated subset of {','.join(METHODS)} (Phase 2: scripts/run_phase2.py)")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--out", default=None)
     ap.add_argument("--skip-clean", action="store_true", help="only fault runs (to patch an existing result dir)")

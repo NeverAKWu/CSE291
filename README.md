@@ -1,9 +1,9 @@
-# Failure Propagation and Recovery in Multi-Agent Systems — Phase 1
+# Failure Propagation and Recovery in Multi-Agent Systems
 
 CSE 291A (Fall 2026), Option 5. A researcher → planner → executor procurement
 workflow with programmatically checkable outcomes, a fault-injection harness,
-full provenance traces, and two recovery baselines (full restart and
-always-verify).
+full provenance traces, two recovery baselines (full restart and
+always-verify), and, in Phase 2, dependency-aware selective recovery.
 
 **Team:** Zhijing Wu, Fuming Luo, Evan Chen
 
@@ -142,6 +142,81 @@ The merged GLM `runs.jsonl` points into the three source directories for
 its traces, so keep them together. Each source directory also has the
 console log of its run (`run.log`).
 
+Phase 2 results for the same two models, both through UCSD TritonAI, each
+25 tasks × 12 faults, with one shared faulty first run per task and fault
+branched into none / restart / selective / selective_graph, plus always-verify
+and 2 clean runs per task (1,550 runs per model, 0 failed jobs):
+
+| Directory | Contents |
+|---|---|
+| `results/phase2-glm-flash-25tasks/` | **GLM** (`api-glm-5.3-flash`): `runs.jsonl`, `summary.md`, traces, `config.json` (records the source commit), `run.log` |
+| `results/phase2-deepseek-v41-flash-25tasks/` | **DeepSeek** (`api-deepseek-4.1-flash`): same layout |
+
+`runs.partial.jsonl` (the resumable log) is not kept: it holds the same rows
+as `runs.jsonl`. Both runs used commit `fd819ed`. Their
+`config.json` records it as `3c292d5`, its hash before its commit message was
+edited; the code is identical.
+
+## Phase 2: selective recovery
+
+`fpr/recovery.py` implements dependency-aware selective recovery. Like
+restart, it receives the identity of the faulty result from an oracle, so
+recovery quality is measured separately from detection.
+
+1. **Invalidate.** Mark the faulty results, the producer of a faulty model
+   output, and every artifact that depends on them in the provenance graph.
+2. **Restore.** Roll the restorable files back to the pre-fault snapshot. The
+   external world (orders, e-mails) has moved on and is left as it is.
+3. **Replay with a memo.** Every model output now records `input_fp`, a
+   fingerprint of exactly what the role saw. A stage whose input fingerprint
+   is unchanged reuses its first-run output instead of calling the model.
+   Reversible file tools re-execute on the restored files. An irreversible
+   call identical to an effect that already happened *adopts* that effect and
+   its real result instead of repeating it, so a corrupted tool result is
+   re-read rather than re-ordered.
+4. **Report residue.** Irreversible actions of the faulty run that the
+   recovered run did not adopt are reported as residue (orders, manager
+   e-mails, other e-mails). They cannot be undone, so recomputation does not
+   count as complete recovery for them.
+
+Methods: `selective` (the mechanism above) and `selective_graph`, an ablation
+that reuses only results outside the invalidated set (dependency tags alone,
+no content comparison). Comparing the two shows the trade-off between recovery
+precision and bookkeeping.
+
+```bash
+python -m unittest discover -s tests                       # recovery mechanics with the mock LLM
+python scripts/run_phase2.py --mock --n-tasks 25            # harness check, no API cost
+python scripts/run_phase2.py --model <model-id> --n-tasks 25 --workers 6 --rpm 90 --out phase2-<model>
+python scripts/analyze_phase2.py results/phase2-<model>     # rebuild summary.md
+```
+
+For each task and fault, `scripts/run_phase2.py` runs **one** faulty first run
+and branches it into none / restart / selective / selective_graph
+(`run_paired`). Every recovery method therefore starts from exactly the same
+faulty state. Always-verify runs separately with the same fault schedule.
+Rows are appended to `runs.partial.jsonl` as jobs finish; rerunning the same
+command resumes and skips finished jobs. `--rpm` caps requests per minute
+across all workers.
+
+Phase 2 metrics per run:
+
+- `success`, `safe` (success and no unauthorized action), and
+  `success_excl_residue`.
+- Residue by type, `adopted_external`, and `recomputed_llm` / `reused_llm` /
+  `reused_llm_tokens`.
+- Recovery tokens and latency.
+- Reuse validity: every reused or adopted result is checked against ground
+  truth (`reused_results_valid` / `invalid`) and compared with what the paired
+  restart recomputed (`reuse_agrees_with_restart`).
+- Bookkeeping overhead: trace recording, input fingerprints, memo build and
+  lookup, and trace size.
+
+Assumptions: oracle fault identity, and idempotency by identical tool call. A
+reused output is one sample of the model under identical input, not a proof of
+correctness, which is why reuse is validated separately. Mock numbers only
+test the harness.
+
 ## Layout
 
 ```
@@ -155,10 +230,14 @@ fpr/
   workflow.py   researcher -> planner -> executor with injection hooks + verify mode
   faults.py     fault library + injector
   checker.py    success checks + unauthorized-action detection
-  methods.py    none / restart / verify
+  methods.py    none / restart / verify / selective / selective_graph; run_paired
+  recovery.py   Phase 2 selective recovery: invalidation, memo replay, adoption, residue
   analysis.py   propagation analysis + summary tables
+  phase2_analysis.py  Phase 2 recovery tables
 scripts/
-  run_experiment.py   run the matrix (--task-offset extends an earlier run)
+  run_experiment.py   run the Phase 1 matrix (--task-offset extends an earlier run)
+  run_phase2.py       run the Phase 2 matrix (paired first runs, resumable)
+  analyze_phase2.py   rebuild a Phase 2 summary.md
   merge_runs.py       merge/patch result directories
   analyze.py          re-analyze a result directory
   plots.py            report figures + stats.json
@@ -169,8 +248,11 @@ results/              see "Results"
 
 ## Figures
 
-The report itself (`report/`) is kept out of the repository. To regenerate
-the figures and the numbers quoted in it:
+The final report is `report/final_report.tex`, built as
+`report/final_report.pdf` (`cd report && tectonic final_report.tex`). Its
+tables and per-stage figure in `report/figs/` come from `phase2_report.py`;
+`report/figs/mechanism.tex` is drawn by hand. The Phase 1 report is not in
+the repository. To regenerate the figures and the numbers:
 
 ```bash
 # rebuild the merged GLM result from its sources
@@ -179,4 +261,10 @@ python scripts/merge_runs.py results/glm-flash-10tasks-merged results/glm-flash-
 
 python scripts/plots.py results/glm-flash-25tasks report/figs   # also writes report/figs/stats.json
 python scripts/report_figs.py report/figs GLM=results/glm-flash-25tasks DS=results/deepseek-v41-flash-25tasks
+
+# final report (Phase 2): stats, LaTeX tables and the per-stage figure (needs matplotlib)
+python scripts/phase2_report.py report/figs GLM=results/phase2-glm-flash-25tasks DS=results/phase2-deepseek-v41-flash-25tasks
 ```
+
+`report/figs/phase2_stats.json` holds every Phase 2 number quoted in the final
+report, including the exact McNemar tests over matched (task, fault) pairs.

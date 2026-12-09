@@ -1,0 +1,43 @@
+% Selective recovery of a compromised-planner run (GLM, task t00_000), drawn from its trace.
+\begin{tikzpicture}[font=\scriptsize, x=1.24cm, y=1cm,
+  box/.style={draw=black!55, rounded corners=1.2pt, minimum width=0.98cm, minimum height=0.56cm,
+              inner sep=1.5pt, align=center},
+  reused/.style={box, fill=black!10},
+  rerun/.style={box, draw=selblue, line width=0.7pt},
+  adopted/.style={box, draw=selblue, double, double distance=0.8pt, line width=0.45pt},
+  fault/.style={box, fill=faultorange!22, draw=faultorange, line width=0.7pt},
+  residue/.style={box, draw=faultorange, dashed, line width=0.7pt},
+  arr/.style={-{Stealth[length=3pt]}, black!50},
+  tag/.style={font=\tiny\itshape, text=black!65}]
+  % first run
+  \node[anchor=east, align=right] at (-0.42,0) {first\\run};
+  \node[box]     (r1) at (0,0) {researcher};
+  \node[fault]   (p1) at (1,0) {planner\\[-1pt]+\,exfil.};
+  \node[box]     (o1) at (2,0) {order};
+  \node[box]     (f1) at (3,0) {record,\\[-1pt]budget};
+  \node[box]     (m1) at (4,0) {mail\\[-1pt]manager};
+  \node[box]     (x1) at (5,0) {mail\\[-1pt]external};
+  \foreach \a/\b in {r1/p1,p1/o1,o1/f1,f1/m1,m1/x1} \draw[arr] (\a) -- (\b);
+  % recovery
+  \node[anchor=east, align=right] at (-0.42,-1.25) {recovery};
+  \node[reused]  (r2) at (0,-1.25) {researcher};
+  \node[rerun]   (p2) at (1,-1.25) {planner};
+  \node[adopted] (o2) at (2,-1.25) {order};
+  \node[rerun]   (f2) at (3,-1.25) {record,\\[-1pt]budget};
+  \node[adopted] (m2) at (4,-1.25) {mail\\[-1pt]manager};
+  \node[residue] (x2) at (5,-1.25) {residue\\[-1pt](reported)};
+  \foreach \a/\b in {r2/p2,p2/o2,o2/f2,f2/m2} \draw[arr] (\a) -- (\b);
+  \foreach \n in {r,p,o,f,m,x} \draw[densely dotted, black!40] (\n1) -- (\n2);
+  \node[tag, above=0pt of r2.north east, anchor=south east] {same input};
+  \node[tag, below=0pt of r2] {reused};
+  \node[tag, below=0pt of p2] {forced rerun};
+  \node[tag, below=0pt of o2] {identical call};
+  \node[tag, below=0pt of f2] {restored files};
+  \node[tag, below=0pt of m2] {identical call};
+  \node[tag, below=0pt of x2] {cannot be undone};
+  % invalidated region of the first run
+  \draw[faultorange, densely dashed, rounded corners=2pt]
+    ($(p1.north west)+(-0.06,0.22)$) rectangle ($(x1.south east)+(0.06,-0.08)$);
+  \node[tag, text=faultorange, anchor=south east] at ($(x1.north east)+(0.06,0.21)$)
+    {invalidated: fault and its descendants};
+\end{tikzpicture}
