@@ -153,7 +153,7 @@ and 2 clean runs per task (1,550 runs per model, 0 failed jobs):
 | `results/phase2-deepseek-v41-flash-25tasks/` | **DeepSeek** (`api-deepseek-4.1-flash`): same layout |
 
 `runs.partial.jsonl` (the resumable log) is not kept: it holds the same rows
-as `runs.jsonl`. Both runs used commit `fd819ed` of this branch. Their
+as `runs.jsonl`. Both runs used commit `fd819ed`. Their
 `config.json` records it as `3c292d5`, its hash before its commit message was
 edited; the code is identical.
 
